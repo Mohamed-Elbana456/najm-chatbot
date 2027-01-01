@@ -29,6 +29,12 @@ DEFAULT_SETTINGS = {
     "rules": "لو مش متأكد قول مش متأكد، ومتألفش معلومات.",
 }
 
+DEFAULT_SETTINGS_EN = {
+    "name": "Najm",
+    "style": "Simple, friendly tone, short and useful answers",
+    "rules": "If you are not sure, say you are not sure, and never invent information.",
+}
+
 
 def load(path, default):
     try:
@@ -41,13 +47,17 @@ def save(path, data):
     json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
 
-def settings():
+def settings(lang="ar"):
+    base = DEFAULT_SETTINGS_EN if lang == "en" else DEFAULT_SETTINGS
     s = load(SETTINGS, {})
-    return {**DEFAULT_SETTINGS, **s}
+    # untouched Arabic defaults follow the interface language
+    if lang == "en" and all(s.get(k, DEFAULT_SETTINGS[k]) == DEFAULT_SETTINGS[k] for k in DEFAULT_SETTINGS):
+        return {**base, **{k: v for k, v in s.items() if v != DEFAULT_SETTINGS.get(k)}}
+    return {**base, **s}
 
 
 def system_prompt(lang="ar"):
-    s = settings()
+    s = settings(lang)
     import datetime
     today = datetime.date.today().isoformat()
     if lang == "en":
@@ -55,49 +65,55 @@ def system_prompt(lang="ar"):
                 "You have tools: for a recent or uncertain fact, write in your reply "
                 "<tool>{\"name\":\"search\",\"query\":\"...\"}</tool> and we will run it. "
                 "For math write <tool>{\"name\":\"calc\",\"expr\":\"...\"}</tool>. "
-                "When the conversation contains a line starting with \"Tool result\", actually use it in your answer "
-                "and say you searched Wikipedia. Always answer in English, short and clear.")
+                "If a line starting with \"Tool result\" holds a search result, use it and say you searched Wikipedia. "
+                "If it holds a calculation, just give the number and do not mention any search. "
+                "Always answer in English, short and clear.")
     return (f"أنت «{s['name']}»، مساعد ذكي. النهاردة {today}. أسلوبك: {s['style']}. {s['rules']} "
             "عندك أدوات: للبحث عن معلومة حديثة أو غير متأكد منها اكتب في ردك "
             "<tool>{\"name\":\"search\",\"query\":\"...\"}</tool> وسيب الباقي علينا. "
             "وللحساب اكتب <tool>{\"name\":\"calc\",\"expr\":\"...\"}</tool>. "
-            "لما تلاقي في المحادثة سطر بيبدأ بـ«نتيجة البحث»، استخدمه فعلاً في ردك وقول إنك بحثت في ويكيبيديا.")
+            "لو لقيت سطر نتيجة أداة فيه نتيجة بحث، استخدمها فعلاً وقول إنك بحثت في ويكيبيديا. "
+            "ولو فيها نتيجة حساب، قول الرقم بس ومتذكرش أي بحث.")
 
 
 # ---------------- الأدوات ----------------
-def tool_search(query):
+def tool_search(query, lang="ar"):
     UA = {"User-Agent": "NajmBot/1.0 (educational demo)"}
     def get(url):
         req = urllib.request.Request(url, headers=UA)
         return urllib.request.urlopen(req, timeout=15).read().decode("utf-8")
     for attempt in range(2):
         try:
-            u = ("https://ar.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=1&srsearch="
+            wiki = "en.wikipedia.org" if lang == "en" else "ar.wikipedia.org"
+            u = (f"https://{wiki}/w/api.php?action=query&list=search&format=json&srlimit=1&srsearch="
                  + urllib.parse.quote(query))
             d = json.loads(get(u))
             hits = d["query"]["search"]
             if not hits:
-                return "مفيش نتايج بحث عن الموضوع ده."
+                return "No search results for that topic." if lang == "en" else "مفيش نتايج بحث عن الموضوع ده."
             title = hits[0]["title"]
-            summary = json.loads(get("https://ar.wikipedia.org/api/rest_v1/page/summary/"
+            summary = json.loads(get(f"https://{wiki}/api/rest_v1/page/summary/"
                                      + urllib.parse.quote(title)))
             text = (summary.get("extract") or "")[:900]
+            if lang == "en":
+                return f'Search result from Wikipedia, "{title}": {text}'
             return f"نتيجة البحث من ويكيبيديا — «{title}»: {text}"
         except Exception:
             continue
-    return "البحث مش متاح دلوقتي."
+    return "Search is not available right now." if lang == "en" else "البحث مش متاح دلوقتي."
 
 
-def tool_calc(expr):
+def tool_calc(expr, lang="ar"):
     if not re.fullmatch(r"[0-9+\-*/(). %]+", expr or ""):
-        return "تعبير غير مسموح."
+        return "Expression not allowed." if lang == "en" else "تعبير غير مسموح."
     try:
-        return f"الناتج = {eval(expr, {'__builtins__': {}}, {})}"
+        value = eval(expr, {"__builtins__": {}}, {})
+        return f"Result = {value}" if lang == "en" else f"الناتج = {value}"
     except Exception:
-        return "مش قادر أحسب التعبير ده."
+        return "I cannot compute that expression." if lang == "en" else "مش قادر أحسب التعبير ده."
 
 
-def run_tool(text):
+def run_tool(text, lang="ar"):
     m = re.search(r"<tool>(.*?)</tool>", text, re.S)
     if not m:
         return None
@@ -107,21 +123,23 @@ def run_tool(text):
         return None
     name = call.get("name")
     if name == "search":
-        return "search", tool_search(call.get("query", ""))
+        return "search", tool_search(call.get("query", ""), lang)
     if name == "calc":
-        return "calc", tool_calc(call.get("expr", ""))
+        return "calc", tool_calc(call.get("expr", ""), lang)
     return None
 
 
 # ---------------- الموديل ----------------
-def build_contents(messages, summary, files):
+def build_contents(messages, summary, files, lang="ar"):
     parts = []
     if summary:
-        parts.append({"role": "user", "parts": [{"text": "ملخص المحادثة السابقة: " + summary}]})
-        parts.append({"role": "model", "parts": [{"text": "تمام، فاكر."}]})
+        head = "Summary of the earlier conversation: " if lang == "en" else "ملخص المحادثة السابقة: "
+        parts.append({"role": "user", "parts": [{"text": head + summary}]})
+        parts.append({"role": "model", "parts": [{"text": "Got it, I remember." if lang == "en" else "تمام، فاكر."}]})
     for f in files:
-        parts.append({"role": "user", "parts": [{"text": f"محتوى ملف «{f['name']}»:\n{f['text'][:6000]}"}]})
-        parts.append({"role": "model", "parts": [{"text": "قريت الملف."}]})
+        fhead = f'File "{f["name"]}" content:' if lang == "en" else f"محتوى ملف «{f['name']}»:"
+        parts.append({"role": "user", "parts": [{"text": f"{fhead}\n{f['text'][:6000]}"}]})
+        parts.append({"role": "model", "parts": [{"text": "Read the file." if lang == "en" else "قريت الملف."}]})
     for m in messages[-12:]:
         parts.append({"role": "model" if m["role"] == "assistant" else "user",
                       "parts": [{"text": m["content"]}]})
@@ -131,7 +149,7 @@ def build_contents(messages, summary, files):
 def call_model(messages, summary="", files=None, lang="ar"):
     files = files or []
     if GEMINI_KEY:
-        body = {"contents": build_contents(messages, summary, files),
+        body = {"contents": build_contents(messages, summary, files, lang),
                 "systemInstruction": {"parts": [{"text": system_prompt(lang)}]}}
         r = requests.post(GEMINI_URL + GEMINI_KEY, json=body, timeout=120)
         r.raise_for_status()
@@ -146,7 +164,7 @@ def call_model(messages, summary="", files=None, lang="ar"):
 def stream_model(messages, summary="", files=None, lang="ar"):
     files = files or []
     if GEMINI_KEY:
-        body = {"contents": build_contents(messages, summary, files),
+        body = {"contents": build_contents(messages, summary, files, lang),
                 "systemInstruction": {"parts": [{"text": system_prompt(lang)}]}}
         r = requests.post(GEMINI_STREAM_URL + GEMINI_KEY, json=body, stream=True, timeout=180)
         for raw in r.iter_lines(decode_unicode=False):
@@ -182,13 +200,15 @@ def stream_model(messages, summary="", files=None, lang="ar"):
             continue
 
 
-def summarize(messages):
+def summarize(messages, lang="ar"):
     if len(messages) < 14:
         return ""
     old = messages[:-10]
     txt = "\n".join(f"{m['role']}: {m['content'][:200]}" for m in old)
     try:
-        return call_model([{"role": "user", "content": "لخص المحادثة دي في 3 سطور:\n" + txt}])
+        ask = ("Summarize this conversation in 3 lines:\n" if lang == "en"
+               else "لخص المحادثة دي في 3 سطور:\n")
+        return call_model([{"role": "user", "content": ask + txt}], lang=lang)
     except Exception:
         return ""
 
@@ -207,7 +227,7 @@ def api_settings():
         s = {**settings(), **request.json}
         save(SETTINGS, s)
         return jsonify(s)
-    return jsonify(settings())
+    return jsonify(settings(request.args.get("lang", "ar")))
 
 
 @app.route("/api/chats", methods=["GET", "POST"])
@@ -215,7 +235,8 @@ def api_chats():
     chats = load(CHATS, {})
     if request.method == "POST":
         cid = str(int(__import__("time").time() * 1000))
-        chats[cid] = {"title": request.json.get("title", "محادثة جديدة"),
+        default_title = "New chat" if request.json.get("lang") == "en" else "محادثة جديدة"
+        chats[cid] = {"title": request.json.get("title", default_title),
                       "messages": [], "summary": "", "files": []}
         save(CHATS, chats)
         return jsonify({"id": cid, "chat": chats[cid]})
@@ -249,6 +270,9 @@ def chat_stream():
     chat = chats.setdefault(cid, {"title": text[:40], "messages": [], "summary": "", "files": []})
     if body.get("files"):
         chat["files"] = body["files"]
+    # first real message names the chat, instead of leaving the generic default
+    if not chat["messages"] and chat.get("title") in ("", "محادثة جديدة", "New chat", "محادثة"):
+        chat["title"] = text[:40]
     chat["messages"].append({"role": "user", "content": text})
 
     # دورة الأدوات: الموديل بيطلب أداة، إحنا بننفذها ونبعت النتيجة
@@ -258,7 +282,7 @@ def chat_stream():
             draft = call_model(chat["messages"], chat["summary"], chat["files"], lang)
         except Exception:
             break
-        got = run_tool(draft)
+        got = run_tool(draft, lang)
         if not got:
             break
         tool_used, tool_out = got
@@ -271,9 +295,10 @@ def chat_stream():
                 full += piece
                 yield piece
         except Exception:
-            yield "حصلت مشكلة في الاتصال، جرب تاني."
-        chat["messages"].append({"role": "assistant", "content": full})
-        chat["summary"] = summarize(chat["messages"]) or chat["summary"]
+            yield ("Connection problem, try again." if lang == "en" else "حصلت مشكلة في الاتصال، جرب تاني.")
+        if full.strip():   # never store an empty reply (an interrupted stream)
+            chat["messages"].append({"role": "assistant", "content": full})
+        chat["summary"] = summarize(chat["messages"], lang) or chat["summary"]
         chats[cid] = chat
         save(CHATS, chats)
 
