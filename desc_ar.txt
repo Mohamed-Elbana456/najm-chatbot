@@ -1,0 +1,125 @@
+عملت ذكاء اصطناعي زي ChatGPT بنفسي — شات بوت كامل ببايثون ومفتاح مجاني
+
+شات بوت بيشتغل بجد: ذاكرة، أدوات بحث وحساب، وشخصية إنت اللي بتكتبها.
+مش صورة ولا موك — كل اللي في الفيديو مسجّل من البرنامج وهو شغال.
+
+⏱ الفصول
+0:00 مقدمة
+0:19 النتيجة النهائية
+0:50 المشكلة والفكرة
+2:00 المزود والمفتاح المجاني
+2:45 أول اتصال من بايثون
+3:22 السيرفر
+4:27 الأدوات (بحث وحساب)
+5:04 الذاكرة والملخص
+5:32 الواجهة والماركداون
+6:18 النشر مجانًا
+6:59 الاختبار بأسئلة حقيقية
+7:13 إزاي تكبّر البوت
+7:55 التكلفة والحدود
+8:35 أفكار مشاريع
+9:02 أخطاء شائعة وحلولها
+9:40 جرّب انت
+10:12 الملف كامل: تجيب إيه وتحط فين
+10:40 أسئلة غريبة
+
+✅ اللي هتتعلمه
+• تكلّم موديل من بايثون من غير أي مكتبة معقدة
+• تبني سيرفر Flask بيخبي المفتاح ويخدم الواجهة
+• تدّي البوت أدوات: بحث في ويكيبيديا وحاسبة آمنة
+• ذاكرة حقيقية: آخر ١٢ رسالة + ملخص تلقائي للمحادثة الطويلة
+• واجهة بماركداون وكود من اليسار لليمين
+• تنشره على لينك عام مجانًا
+
+📋 المتطلبات
+• بايثون ٣ + المكتبتين flask و requests
+• مفتاح مجاني من Google AI Studio (من غير كارت)
+• للنشر بس: حساب مجاني على GitHub وحساب مجاني على Render
+• ومن غير مفتاح خالص؟ الكود بيشتغل بمزود مجاني تاني، أضعف وأبطأ
+
+🚀 خطوات النشر الأربعة
+1. ارفع الكود على GitHub
+2. اعمل Web Service على Render واربطه بالمستودع
+3. حط المفتاح في Environment Variables باسم GEMINI_API_KEY
+4. اضغط Deploy واستنى اللينك
+
+📁 الملفات (نزّلها كاملة)
+• app.py — السيرفر
+• templates/index.html — الواجهة
+• first_call.py — أول اتصال
+كلهم في نفس فولدر المشروع، والمفتاح في متغير البيئة مش جوه الكود.
+
+الكود الكامل: https://github.com/Mohamed-Elbana456/najm-chatbot
+ملف زيب: https://github.com/Mohamed-Elbana456/najm-chatbot/archive/refs/heads/main.zip
+
+💻 first_call.py كامل
+import os
+import requests
+
+KEY = os.getenv("GEMINI_API_KEY")
+URL = ("https://generativelanguage.googleapis.com/v1beta/models/"
+       "gemini-3.1-flash-lite:generateContent?key=" + KEY)
+
+body = {
+    "systemInstruction": {"parts": [{"text": "اسمك نجم. اتكلم بالمصري، ردودك قصيرة."}]},
+    "contents": [{"role": "user", "parts": [{"text": "اشرحلي الذكاء الاصطناعي كأني عندي ١٠ سنين"}]}],
+}
+
+r = requests.post(URL, json=body, timeout=60)
+reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+
+print(reply)
+
+🧠 أهم جزء من app.py
+# --- app.py (الجزء الأساسي) ---
+GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+
+def system_prompt():
+    s = settings()
+    return (f"أنت «{s['name']}»، مساعد ذكي. أسلوبك: {s['style']}. {s['rules']} "
+            "عندك أدوات: للبحث اكتب <tool>{\"name\":\"search\",\"query\":\"...\"}</tool> "
+            "وللحساب اكتب <tool>{\"name\":\"calc\",\"expr\":\"...\"}</tool>.")
+
+def build_contents(messages, summary, files):
+    parts = []
+    if summary:
+        parts.append({"role": "user", "parts": [{"text": "ملخص المحادثة: " + summary}]})
+        parts.append({"role": "model", "parts": [{"text": "تمام، فاكر."}]})
+    for f in files:
+        parts.append({"role": "user", "parts": [{"text": f"محتوى ملف «{f['name']}»:\n{f['text'][:6000]}"}]})
+        parts.append({"role": "model", "parts": [{"text": "قريت الملف."}]})
+    for m in messages[-12:]:
+        parts.append({"role": "user" if m["role"] == "user" else "model",
+                      "parts": [{"text": m["content"]}]})
+    return parts
+
+
+🎨 أهم جزء من index.html
+// index.html — عرض الماركداون والكود
+function md(s) {
+  s = s.replace(/<tool>[\s\S]*?<\/tool>/g, "");
+  const parts = s.split("```");
+  let out = "";
+  parts.forEach((p, i) => {
+    if (i % 2 === 1) {                       // بلوك كود
+      const body = p.replace(/^[a-zA-Z0-9+#]*\n/, "");
+      out += '<pre class="code" dir="ltr">' + esc(body) + "</pre>";
+    } else {                                 // نص عادي
+      let t = esc(p);
+      t = t.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+      t = t.replace(/`([^`]+)`/g, '<code dir="ltr">$1</code>');
+      out += t;
+    }
+  });
+  return out;
+}
+
+# --- البث: الرد بيظهر حرف حرف ---
+r = requests.post(GEMINI_STREAM_URL + GEMINI_KEY, json=body, stream=True)
+for raw in r.iter_lines():
+    if raw.startswith(b"data: "):
+        d = json.loads(raw[6:])
+        yield d["candidates"][0]["content"]["parts"][0]["text"]
+
+لو الفيديو فادك اشترك وفعّل الجرس، واكتب في الكومنتات أغرب سؤال هتسأله للبوت.

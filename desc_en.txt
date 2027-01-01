@@ -1,0 +1,118 @@
+I Built My Own ChatGPT-Style AI in Python — Free, No Card
+
+A chatbot that actually works: memory, web search, math, and a personality you write yourself.
+Every second on screen is recorded from the running app - no mockups, no fake answers.
+
+⏱ Chapters
+0:00 Intro
+0:18 The final result
+0:50 The problem and the idea
+1:54 Provider and free key
+2:35 First request from Python
+3:10 The server
+4:31 Tools (search and math)
+5:07 Memory and summary
+5:29 The interface and markdown
+6:05 Deploy for free
+6:42 Real testing
+6:57 Growing the bot
+7:33 Cost and limits
+8:08 Project ideas
+8:31 Common errors and fixes
+9:07 Your turn
+9:35 The full files: what to get and where to put it
+10:00 Weird questions
+
+✅ What you will learn
+• Call a model from Python with no heavy libraries
+• Build a Flask server that hides your key and serves the page
+• Give the bot tools: Wikipedia search and a safe calculator
+• Real memory: last 12 messages plus an automatic summary
+• A markdown interface with left-to-right code
+• Deploy it to a public link for free
+
+📋 Requirements
+• Python 3, plus flask and requests
+• A free Google AI Studio key (no card)
+• Only for deploying: a free GitHub account and a free Render account
+• No key at all? The code falls back to another free provider, weaker and slower
+
+🚀 Four deploy steps
+1. Push the code to GitHub
+2. Create a Web Service on Render and connect the repo
+3. Add the key in Environment Variables as GEMINI_API_KEY
+4. Press Deploy and wait for the link
+
+📁 Files (download all three)
+• app.py - the server
+• templates/index.html - the interface
+• first_call.py - the first request
+All three in the same project folder, and the key lives in an environment variable, never in the code.
+
+Full code: https://github.com/Mohamed-Elbana456/najm-chatbot
+Zip: https://github.com/Mohamed-Elbana456/najm-chatbot/archive/refs/heads/main.zip
+
+💻 first_call.py (complete)
+import os
+import requests
+
+KEY = os.getenv("GEMINI_API_KEY")
+URL = ("https://generativelanguage.googleapis.com/v1beta/models/"
+       "gemini-3.1-flash-lite:generateContent?key=" + KEY)
+
+body = {
+    "systemInstruction": {"parts": [{"text": "اسمك نجم. اتكلم بالمصري، ردودك قصيرة."}]},
+    "contents": [{"role": "user", "parts": [{"text": "اشرحلي الذكاء الاصطناعي كأني عندي ١٠ سنين"}]}],
+}
+
+r = requests.post(URL, json=body, timeout=60)
+reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+
+print(reply)
+
+🧠 app.py (core)
+# --- app.py (core) ---
+GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+
+def system_prompt(lang="ar"):
+    s = settings()
+    return (f"You are \"{s['name']}\", a smart assistant. Style: {s['style']}. {s['rules']} "
+            "You have tools: for a fresh fact write "
+            "<tool>{\"name\":\"search\",\"query\":\"...\"}</tool> "
+            "and for math <tool>{\"name\":\"calc\",\"expr\":\"...\"}</tool>.")
+
+def build_contents(messages, summary, files):
+    parts = []
+    if summary:
+        parts.append({"role": "user", "parts": [{"text": "Summary of earlier chat: " + summary}]})
+        parts.append({"role": "model", "parts": [{"text": "Got it, I remember."}]})
+    for f in files:
+        parts.append({"role": "user", "parts": [{"text": f"File \"{f['name']}\":\n{f['text'][:6000]}"}]})
+        parts.append({"role": "model", "parts": [{"text": "I read the file."}]})
+    for m in messages[-12:]:
+        parts.append({"role": "user" if m["role"] == "user" else "model",
+                      "parts": [{"text": m["content"]}]})
+    return parts
+
+
+🎨 index.html (core)
+// index.html - markdown + code blocks
+function md(s) {
+  s = s.replace(/<tool>[\s\S]*?<\/tool>/g, "");
+  const parts = s.split("```");
+  let out = "";
+  parts.forEach((p, i) => {
+    if (i % 2 === 1) {
+      out += '<pre class="code" dir="ltr">' + esc(p) + "</pre>";
+    } else {
+      let t = esc(p);
+      t = t.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+      t = t.replace(/`([^`]+)`/g, '<code dir="ltr">$1</code>');
+      out += t;
+    }
+  });
+  return out;
+}
+
+If this helped, subscribe and hit the bell, and comment the weirdest question you would ask the bot.
